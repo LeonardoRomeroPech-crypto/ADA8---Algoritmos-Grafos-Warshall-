@@ -1,0 +1,641 @@
+"""
+Algoritmo de Warshall (Cierre Transitivo) con interfaz gráfica (tkinter)
+Determina si existe un camino entre cada par de nodos en un grafo dirigido.
+Ejecutar: python warshall_gui.py
+Requiere: Python 3.x (tkinter incluido)
+"""
+
+import tkinter as tk
+from tkinter import ttk, messagebox
+import math
+import copy
+
+# ─────────────────────────────────────────
+#  Paleta de colores
+# ─────────────────────────────────────────
+BG         = "#0d1117"
+PANEL_BG   = "#161b22"
+CARD_BG    = "#21262d"
+BORDER     = "#30363d"
+ACCENT     = "#58a6ff"
+ACCENT2    = "#3fb950"
+ACCENT3    = "#f78166"
+WARN       = "#e3b341"
+TEXT_MAIN  = "#c9d1d9"
+TEXT_DIM   = "#6e7681"
+TEXT_MUTED = "#3d444d"
+
+NODE_DEFAULT  = "#161b22"
+NODE_STROKE   = "#30363d"
+NODE_K        = "#2d2208"
+NODE_K_STROKE = "#e3b341"
+NODE_REACH    = "#0d2136"
+NODE_R_STROKE = "#58a6ff"
+NODE_DONE     = "#0d1f12"
+NODE_D_STROKE = "#3fb950"
+
+EDGE_DEFAULT  = "#30363d"
+EDGE_ACTIVE   = "#e3b341"
+EDGE_ADDED    = "#3fb950"
+EDGE_DIRECT   = "#58a6ff"
+
+
+# ─────────────────────────────────────────
+#  Lógica del algoritmo de Warshall
+# ─────────────────────────────────────────
+
+class Warshall:
+    def __init__(self, nodos, aristas_dirigidas):
+        self.nodos = sorted(nodos)
+        self.n = len(self.nodos)
+        self.idx = {n: i for i, n in enumerate(self.nodos)}
+
+        # Matriz de alcanzabilidad inicial (R⁰)
+        self.R0 = [[0]*self.n for _ in range(self.n)]
+        for i in range(self.n):
+            self.R0[i][i] = 1  # reflexivo opcional
+        for u, v in aristas_dirigidas:
+            if u in self.idx and v in self.idx:
+                self.R0[self.idx[u]][self.idx[v]] = 1
+
+    def ejecutar_pasos(self):
+        """
+        Genera todos los pasos del algoritmo para animar.
+        Retorna (pasos, R_final)
+        """
+        R = copy.deepcopy(self.R0)
+        pasos = []
+
+        for k in range(self.n):
+            nk = self.nodos[k]
+            for i in range(self.n):
+                for j in range(self.n):
+                    antes = R[i][j]
+                    nuevo_val = R[i][j] or (R[i][k] and R[k][j])
+                    actualizado = (nuevo_val == 1 and antes == 0)
+                    if nuevo_val:
+                        R[i][j] = 1
+                    pasos.append({
+                        'k': k, 'i': i, 'j': j,
+                        'nk': nk,
+                        'ni': self.nodos[i],
+                        'nj': self.nodos[j],
+                        'rik': R[i][k],
+                        'rkj': R[k][j],
+                        'actualizado': actualizado,
+                        'R': copy.deepcopy(R),
+                    })
+
+        return pasos, R
+
+
+# ─────────────────────────────────────────
+#  Aplicación principal
+# ─────────────────────────────────────────
+
+class WarshallApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Warshall — Cierre Transitivo")
+        self.configure(bg=BG)
+        self.resizable(True, True)
+        self.minsize(980, 600)
+
+        # Estado
+        self.nodos_set = set()
+        self.aristas_raw = []   # lista de (u, v) dirigidas
+        self.posiciones = {}
+        self.wsh = None
+        self.pasos = []
+        self.paso_actual = 0
+        self.animando = False
+        self.after_id = None
+        self.R_final = None
+        self.paso_vis = None
+
+        self._cargar_ejemplo()
+        self._reconstruir_wsh()
+        self._construir_ui()
+        self._dibujar()
+
+    # ── Ejemplo ───────────────────────────
+
+    def _cargar_ejemplo(self):
+        self.nodos_set = {'A', 'B', 'C', 'D', 'E'}
+        self.aristas_raw = [
+            ('A','B'), ('A','C'),
+            ('B','D'),
+            ('C','B'), ('C','E'),
+            ('D','A'),
+            ('E','D'),
+        ]
+        self.posiciones = {
+            'A': (100, 200),
+            'B': (280, 80),
+            'C': (280, 320),
+            'D': (460, 200),
+            'E': (460, 320),
+        }
+
+    def _reconstruir_wsh(self):
+        self.wsh = Warshall(self.nodos_set, self.aristas_raw)
+
+    # ── UI ────────────────────────────────
+
+    def _construir_ui(self):
+        # Header
+        hdr = tk.Frame(self, bg=BG)
+        hdr.pack(fill='x', padx=20, pady=(14, 0))
+        tk.Label(hdr, text="WARSHALL",
+                 font=("Consolas", 22, "bold"), fg=ACCENT, bg=BG).pack(side='left')
+        tk.Label(hdr, text="  cierre transitivo de un grafo dirigido",
+                 font=("Consolas", 10), fg=TEXT_DIM, bg=BG).pack(side='left', pady=4)
+
+        # Notebook
+        style = ttk.Style()
+        style.theme_use('clam')
+        style.configure("W.TNotebook", background=BG, borderwidth=0)
+        style.configure("W.TNotebook.Tab", background=CARD_BG, foreground=TEXT_DIM,
+                        font=("Consolas", 10), padding=[14, 5])
+        style.map("W.TNotebook.Tab",
+                  background=[('selected', PANEL_BG)],
+                  foreground=[('selected', ACCENT)])
+
+        nb = ttk.Notebook(self, style="W.TNotebook")
+        nb.pack(fill='both', expand=True, padx=16, pady=10)
+
+        # Pestaña 1: Visualizador
+        tab_vis = tk.Frame(nb, bg=BG)
+        nb.add(tab_vis, text="  Visualizador  ")
+        self._construir_tab_vis(tab_vis)
+
+        # Pestaña 2: Matriz R⁰ vs R*
+        tab_mat = tk.Frame(nb, bg=PANEL_BG)
+        nb.add(tab_mat, text="  Matrices R⁰ y R*  ")
+        self._construir_tab_matrices(tab_mat)
+
+        # Pestaña 3: Alcanzabilidad
+        tab_alc = tk.Frame(nb, bg=PANEL_BG)
+        nb.add(tab_alc, text="  Alcanzabilidad  ")
+        self._construir_tab_alcanzabilidad(tab_alc)
+
+        self.nb = nb
+        self.tab_mat = tab_mat
+        self.tab_alc = tab_alc
+
+    # ── Tab 1: Visualizador ───────────────
+
+    def _construir_tab_vis(self, parent):
+        parent.columnconfigure(0, weight=3)
+        parent.columnconfigure(1, weight=1)
+        parent.rowconfigure(0, weight=1)
+
+        cf = tk.Frame(parent, bg=BORDER)
+        cf.grid(row=0, column=0, sticky='nsew', padx=(0, 8), pady=4)
+        self.canvas = tk.Canvas(cf, bg=PANEL_BG, highlightthickness=0, cursor='crosshair')
+        self.canvas.pack(fill='both', expand=True, padx=1, pady=1)
+        self.canvas.bind("<Configure>", lambda e: self._dibujar())
+
+        p = tk.Frame(parent, bg=PANEL_BG)
+        p.grid(row=0, column=1, sticky='nsew', pady=4)
+        self._construir_panel(p)
+
+    def _construir_panel(self, p):
+        pad = {'padx': 14, 'pady': 5}
+
+        self._sec(p, "EJECUTAR")
+        tk.Label(p, text="Nodo intermedio k", font=("Consolas", 9),
+                 fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', **pad)
+        self.lbl_k = tk.Label(p, text="—", font=("Consolas", 16, "bold"),
+                               fg=WARN, bg=PANEL_BG)
+        self.lbl_k.pack(anchor='w', padx=14)
+
+        tk.Label(p, text="Velocidad (ms/paso)", font=("Consolas", 9),
+                 fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', **pad)
+        self.vel_var = tk.IntVar(value=120)
+        self.vel_lbl = tk.Label(p, text="120 ms", font=("Consolas", 9),
+                                fg=ACCENT2, bg=PANEL_BG)
+        self.vel_lbl.pack(anchor='e', padx=14)
+        tk.Scale(p, from_=20, to=1000, orient='horizontal', variable=self.vel_var,
+                 bg=PANEL_BG, fg=TEXT_DIM, troughcolor=BORDER,
+                 activebackground=ACCENT, highlightthickness=0, bd=0, sliderlength=12,
+                 command=lambda v: self.vel_lbl.config(text=f"{int(float(v))} ms")
+                 ).pack(fill='x', padx=14)
+
+        bf = tk.Frame(p, bg=PANEL_BG)
+        bf.pack(fill='x', padx=14, pady=(8, 4))
+        self.btn_run  = self._btn(bf, "▶  Ejecutar todo",  self._ejecutar,    ACCENT)
+        self.btn_paso = self._btn(bf, "⏭  Paso a paso",    self._paso_manual, ACCENT2)
+        self.btn_rst  = self._btn(bf, "↺  Reiniciar",      self._reiniciar,   TEXT_DIM)
+        for b in (self.btn_run, self.btn_paso, self.btn_rst):
+            b.pack(fill='x', pady=2)
+
+        self._sec(p, "ESTADO DEL PASO")
+        self.lbl_estado = tk.Label(p, text="—", font=("Consolas", 10),
+                                   fg=TEXT_MAIN, bg=PANEL_BG,
+                                   wraplength=190, justify='left')
+        self.lbl_estado.pack(anchor='w', **pad)
+
+        self._sec(p, "CONSULTAR ALCANCE")
+        tk.Label(p, text="Desde", font=("Consolas", 9),
+                 fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', **pad)
+        self.combo_src = self._combo(p)
+        self.combo_src.pack(fill='x', **pad)
+        self._btn(p, "🔍 Ver nodos alcanzables", self._ver_alcance, ACCENT).pack(
+            fill='x', padx=14, pady=4)
+        self.lbl_alcance = tk.Label(p, text="", font=("Consolas", 10),
+                                    fg=ACCENT2, bg=PANEL_BG,
+                                    wraplength=190, justify='left')
+        self.lbl_alcance.pack(anchor='w', **pad)
+
+        self._sec(p, "AGREGAR ARISTA")
+        af = tk.Frame(p, bg=PANEL_BG)
+        af.pack(fill='x', padx=14, pady=(4, 4))
+        af.columnconfigure((0, 1), weight=1)
+        self.e_u = self._entry(af, "U")
+        self.e_u.grid(row=0, column=0, padx=(0, 4), sticky='ew')
+        self.e_v = self._entry(af, "V")
+        self.e_v.grid(row=0, column=1, padx=(4, 0), sticky='ew')
+        self._btn(af, "→ Agregar arista", self._agregar, ACCENT3).grid(
+            row=1, column=0, columnspan=2, sticky='ew', pady=(6, 0))
+
+        self._actualizar_combos()
+
+    # ── Tab 2: Matrices ───────────────────
+
+    def _construir_tab_matrices(self, parent):
+        tk.Label(parent, text="R⁰  →  Relaciones directas        R*  →  Cierre transitivo (resultado)",
+                 font=("Consolas", 10), fg=TEXT_DIM, bg=PANEL_BG).pack(pady=(12, 6), padx=20, anchor='w')
+
+        frames = tk.Frame(parent, bg=PANEL_BG)
+        frames.pack(fill='both', expand=True, padx=20, pady=4)
+        frames.columnconfigure((0, 1), weight=1)
+
+        self.frame_R0 = tk.Frame(frames, bg=PANEL_BG)
+        self.frame_R0.grid(row=0, column=0, sticky='nsew', padx=(0, 16))
+        tk.Label(self.frame_R0, text="R⁰  (matriz inicial)",
+                 font=("Consolas", 10, "bold"), fg=WARN, bg=PANEL_BG).pack(anchor='w', pady=(0, 6))
+        self.mat_R0_inner = tk.Frame(self.frame_R0, bg=PANEL_BG)
+        self.mat_R0_inner.pack(anchor='w')
+
+        self.frame_Rstar = tk.Frame(frames, bg=PANEL_BG)
+        self.frame_Rstar.grid(row=0, column=1, sticky='nsew')
+        tk.Label(self.frame_Rstar, text="R*  (cierre transitivo)",
+                 font=("Consolas", 10, "bold"), fg=ACCENT2, bg=PANEL_BG).pack(anchor='w', pady=(0, 6))
+        self.mat_Rs_inner = tk.Frame(self.frame_Rstar, bg=PANEL_BG)
+        self.mat_Rs_inner.pack(anchor='w')
+
+        self._dibujar_matriz(self.mat_R0_inner, self.wsh.R0, tipo='R0')
+        self._dibujar_matriz(self.mat_Rs_inner, self.wsh.R0, tipo='Rstar')
+
+    def _dibujar_matriz(self, frame, R, tipo='R0', destacar=None):
+        for w in frame.winfo_children():
+            w.destroy()
+        if not self.wsh:
+            return
+        nodos = self.wsh.nodos
+
+        # Encabezado columnas
+        tk.Label(frame, text="", width=3, bg=PANEL_BG).grid(row=0, column=0)
+        for j, nj in enumerate(nodos):
+            tk.Label(frame, text=nj, width=4, bg=CARD_BG,
+                     font=("Consolas", 10, "bold"), fg=ACCENT,
+                     pady=3, relief='flat').grid(row=0, column=j+1, padx=1, pady=1)
+
+        for i, ni in enumerate(nodos):
+            tk.Label(frame, text=ni, width=3, bg=CARD_BG,
+                     font=("Consolas", 10, "bold"), fg=ACCENT,
+                     padx=4, relief='flat').grid(row=i+1, column=0, padx=1, pady=1)
+            for j in range(len(nodos)):
+                v = R[i][j]
+                txt = "1" if v else "0"
+                if tipo == 'R0':
+                    bg = CARD_BG
+                    fg = ACCENT if v else TEXT_MUTED
+                else:
+                    bg = "#0d2136" if v else CARD_BG
+                    fg = ACCENT2 if v else TEXT_MUTED
+                if destacar and (i, j) == destacar:
+                    bg = "#2d2208"
+                    fg = WARN
+                tk.Label(frame, text=txt, width=4, bg=bg,
+                         font=("Consolas", 11, "bold"), fg=fg,
+                         pady=3, relief='flat').grid(row=i+1, column=j+1, padx=1, pady=1)
+
+    # ── Tab 3: Alcanzabilidad ─────────────
+
+    def _construir_tab_alcanzabilidad(self, parent):
+        tk.Label(parent,
+                 text="Desde cada nodo, ¿a cuáles se puede llegar?",
+                 font=("Consolas", 10), fg=TEXT_DIM, bg=PANEL_BG).pack(pady=(12, 6), padx=20, anchor='w')
+        self.alc_frame = tk.Frame(parent, bg=PANEL_BG)
+        self.alc_frame.pack(fill='both', expand=True, padx=20, pady=4)
+        self._actualizar_alcanzabilidad(self.wsh.R0)
+
+    def _actualizar_alcanzabilidad(self, R):
+        for w in self.alc_frame.winfo_children():
+            w.destroy()
+        if not self.wsh:
+            return
+        nodos = self.wsh.nodos
+
+        tk.Label(self.alc_frame, text=f"{'Nodo':<8} {'Alcanza a':<40} {'Total':>6}",
+                 font=("Consolas", 10, "bold"), fg=TEXT_DIM, bg=PANEL_BG).pack(anchor='w', pady=(0, 4))
+        tk.Frame(self.alc_frame, bg=BORDER, height=1).pack(fill='x', pady=(0, 6))
+
+        for i, ni in enumerate(nodos):
+            alcanza = [nodos[j] for j in range(len(nodos)) if R[i][j] == 1 and nodos[j] != ni]
+            total = len(alcanza)
+            color = ACCENT2 if total > 0 else TEXT_MUTED
+            fila = tk.Frame(self.alc_frame, bg=CARD_BG if i % 2 == 0 else PANEL_BG)
+            fila.pack(fill='x', pady=1)
+            tk.Label(fila, text=f"  {ni}", font=("Consolas", 11, "bold"),
+                     fg=WARN, bg=fila['bg'], width=5, anchor='w').pack(side='left')
+            destinos = "  →  " + ",  ".join(alcanza) if alcanza else "  →  (ninguno)"
+            tk.Label(fila, text=destinos, font=("Consolas", 10),
+                     fg=color, bg=fila['bg']).pack(side='left')
+            tk.Label(fila, text=f"[{total}]", font=("Consolas", 9),
+                     fg=TEXT_DIM, bg=fila['bg']).pack(side='right', padx=8)
+
+    # ── Widgets helpers ───────────────────
+
+    def _sec(self, parent, txt):
+        tk.Frame(parent, bg=BORDER, height=1).pack(fill='x', padx=14, pady=(10, 3))
+        tk.Label(parent, text=txt, font=("Consolas", 8, "bold"),
+                 fg=TEXT_MUTED, bg=PANEL_BG).pack(anchor='w', padx=14)
+
+    def _combo(self, parent):
+        style = ttk.Style()
+        style.configure("W.TCombobox", fieldbackground=CARD_BG,
+                        background=CARD_BG, foreground=TEXT_MAIN)
+        return ttk.Combobox(parent, state='readonly',
+                            font=("Consolas", 11), style="W.TCombobox")
+
+    def _btn(self, parent, txt, cmd, color):
+        return tk.Button(parent, text=txt, command=cmd,
+                         font=("Consolas", 10), fg=color, bg=CARD_BG,
+                         activebackground=BORDER, activeforeground=color,
+                         relief='flat', bd=0, padx=8, pady=5, cursor='hand2')
+
+    def _entry(self, parent, ph):
+        e = tk.Entry(parent, font=("Consolas", 11), bg=CARD_BG, fg=TEXT_MAIN,
+                     insertbackground=TEXT_MAIN, relief='flat', bd=3,
+                     highlightthickness=1, highlightbackground=BORDER,
+                     highlightcolor=ACCENT, width=6)
+        e.insert(0, ph)
+        e.bind("<FocusIn>",  lambda ev, en=e, p=ph: en.delete(0, 'end') if en.get() == p else None)
+        e.bind("<FocusOut>", lambda ev, en=e, p=ph: en.insert(0, p) if not en.get() else None)
+        return e
+
+    # ── Dibujo del grafo ──────────────────
+
+    def _dibujar(self, paso=None, alcance=None):
+        self.canvas.delete('all')
+        W = self.canvas.winfo_width() or 700
+        H = self.canvas.winfo_height() or 400
+        if not self.posiciones:
+            return
+
+        xs = [p[0] for p in self.posiciones.values()]
+        ys = [p[1] for p in self.posiciones.values()]
+        mx, my = min(xs), min(ys)
+        rx = max(xs) - mx or 1
+        ry = max(ys) - my or 1
+        mg = 70
+
+        def sc(x, y):
+            return mg + (x - mx) / rx * (W - 2*mg), mg + (y - my) / ry * (H - 2*mg)
+
+        nk = paso['nk'] if paso else None
+        ni = paso['ni'] if paso else None
+        nj = paso['nj'] if paso else None
+        actualizado = paso['actualizado'] if paso else False
+        alcance_set = set(alcance) if alcance else set()
+
+        # ── Aristas originales (dirigidas) con flecha
+        def dibujar_flecha(x1, y1, x2, y2, color, width):
+            """Dibuja línea con punta de flecha al final."""
+            R_nodo = 24
+            dx, dy = x2 - x1, y2 - y1
+            dist = math.hypot(dx, dy) or 1
+            # Recortar inicio y fin para no entrar al círculo
+            sx = x1 + dx / dist * R_nodo
+            sy = y1 + dy / dist * R_nodo
+            ex = x2 - dx / dist * R_nodo
+            ey = y2 - dy / dist * R_nodo
+            self.canvas.create_line(sx, sy, ex, ey, fill=color, width=width, arrow=tk.LAST,
+                                    arrowshape=(10, 12, 4))
+
+        # Aristas transitivas añadidas (del cierre, si ya se finalizó)
+        if self.R_final and self.wsh:
+            R0 = self.wsh.R0
+            for i in range(self.wsh.n):
+                for j in range(self.wsh.n):
+                    if i == j:
+                        continue
+                    if self.R_final[i][j] == 1 and R0[i][j] == 0:
+                        u = self.wsh.nodos[i]
+                        v = self.wsh.nodos[j]
+                        if u in self.posiciones and v in self.posiciones:
+                            x1, y1 = sc(*self.posiciones[u])
+                            x2, y2 = sc(*self.posiciones[v])
+                            dibujar_flecha(x1, y1, x2, y2, EDGE_ADDED, 1)
+
+        # Aristas originales
+        for u, v in self.aristas_raw:
+            if u not in self.posiciones or v not in self.posiciones:
+                continue
+            x1, y1 = sc(*self.posiciones[u])
+            x2, y2 = sc(*self.posiciones[v])
+
+            if paso and ((u == ni and v == nk) or (u == nk and v == nj)):
+                color, width = EDGE_ACTIVE, 2.5
+            elif paso and u == ni and v == nj and actualizado:
+                color, width = EDGE_ADDED, 2.5
+            else:
+                color, width = EDGE_DIRECT, 1.8
+            dibujar_flecha(x1, y1, x2, y2, color, width)
+
+        # Nodos
+        R_NODE = 24
+        for nodo, (px, py) in self.posiciones.items():
+            x, y = sc(px, py)
+
+            if nodo in alcance_set:
+                fill, stroke, lw = NODE_REACH, NODE_R_STROKE, 2.5
+            elif paso and nodo == nk:
+                fill, stroke, lw = NODE_K, NODE_K_STROKE, 2.5
+            elif paso and nodo in (ni, nj):
+                fill, stroke, lw = NODE_REACH, NODE_R_STROKE, 2
+            elif self.R_final:
+                fill, stroke, lw = NODE_DONE, NODE_D_STROKE, 1.5
+            else:
+                fill, stroke, lw = NODE_DEFAULT, NODE_STROKE, 1.5
+
+            self.canvas.create_oval(x-R_NODE, y-R_NODE, x+R_NODE, y+R_NODE,
+                                    fill=fill, outline=stroke, width=lw)
+            self.canvas.create_text(x, y, text=nodo,
+                                    font=("Consolas", 13, "bold"), fill=TEXT_MAIN)
+
+        # Leyenda del paso actual
+        if paso:
+            rik = paso['rik']
+            rkj = paso['rkj']
+            result = "1" if paso['R'][self.wsh.idx[ni]][self.wsh.idx[nj]] else "0"
+            formula = f"R[{ni}][{nj}] = R[{ni}][{nk}] OR R[{nk}][{nj}]"
+            valores  = f"         = {rik}  OR  {rkj}  =  {result}"
+            color_res = ACCENT2 if actualizado else TEXT_DIM
+            self.canvas.create_rectangle(8, H-66, 340, H-8, fill=CARD_BG, outline=BORDER)
+            self.canvas.create_text(16, H-52, text=f"k = {nk}", anchor='w',
+                                    font=("Consolas", 9), fill=WARN)
+            self.canvas.create_text(16, H-36, text=formula, anchor='w',
+                                    font=("Consolas", 9), fill=TEXT_DIM)
+            self.canvas.create_text(16, H-18, text=valores, anchor='w',
+                                    font=("Consolas", 9, "bold"), fill=color_res)
+
+    # ── Controles ─────────────────────────
+
+    def _actualizar_combos(self):
+        ns = sorted(self.nodos_set)
+        self.combo_src['values'] = ns
+        if ns:
+            self.combo_src.set(ns[0])
+
+    def _ejecutar(self):
+        if not self.wsh:
+            return
+        self._detener()
+        self.pasos, self.R_final = self.wsh.ejecutar_pasos()
+        self.paso_actual = 0
+        self.animando = True
+        self.btn_run.config(state='disabled')
+        self.btn_paso.config(state='normal')
+        self.lbl_alcance.config(text="")
+        self._animar()
+
+    def _animar(self):
+        if not self.animando:
+            return
+        if self.paso_actual < len(self.pasos):
+            p = self.pasos[self.paso_actual]
+            self.paso_vis = p
+            self._dibujar(paso=p)
+            self._actualizar_estado(p)
+            self.paso_actual += 1
+            self.after_id = self.after(self.vel_var.get(), self._animar)
+        else:
+            self._finalizar()
+
+    def _paso_manual(self):
+        if not self.pasos:
+            self.pasos, self.R_final = self.wsh.ejecutar_pasos()
+            self.paso_actual = 0
+            self.btn_run.config(state='disabled')
+            self.btn_paso.config(state='normal')
+
+        self._detener()
+        if self.paso_actual < len(self.pasos):
+            p = self.pasos[self.paso_actual]
+            self.paso_vis = p
+            self._dibujar(paso=p)
+            self._actualizar_estado(p)
+            self.paso_actual += 1
+        else:
+            self._finalizar()
+
+    def _actualizar_estado(self, p):
+        self.lbl_k.config(text=p['nk'])
+        msg = f"k={p['nk']}  i={p['ni']}  j={p['nj']}\n"
+        if p['actualizado']:
+            msg += f"✓ Nueva conexión: {p['ni']} → {p['nj']}"
+            self.lbl_estado.config(text=msg, fg=ACCENT2)
+        else:
+            msg += "Sin cambio"
+            self.lbl_estado.config(text=msg, fg=TEXT_DIM)
+
+    def _finalizar(self):
+        self.animando = False
+        self.btn_run.config(state='normal')
+        self.btn_paso.config(state='disabled')
+        self.lbl_k.config(text="✓")
+        self.lbl_estado.config(text="Cierre transitivo completo.", fg=ACCENT2)
+        self._dibujar()
+        # Actualizar pestañas
+        self._dibujar_matriz(self.mat_Rs_inner, self.R_final, tipo='Rstar')
+        self._actualizar_alcanzabilidad(self.R_final)
+
+    def _reiniciar(self):
+        self._detener()
+        self.pasos = []
+        self.paso_actual = 0
+        self.R_final = None
+        self.paso_vis = None
+        self.lbl_k.config(text="—")
+        self.lbl_estado.config(text="—", fg=TEXT_MAIN)
+        self.lbl_alcance.config(text="")
+        self.btn_run.config(state='normal')
+        self.btn_paso.config(state='disabled')
+        self._dibujar()
+        self._dibujar_matriz(self.mat_R0_inner, self.wsh.R0, tipo='R0')
+        self._dibujar_matriz(self.mat_Rs_inner, self.wsh.R0, tipo='Rstar')
+        self._actualizar_alcanzabilidad(self.wsh.R0)
+
+    def _detener(self):
+        self.animando = False
+        if self.after_id:
+            self.after_cancel(self.after_id)
+            self.after_id = None
+
+    def _ver_alcance(self):
+        if not self.R_final:
+            messagebox.showinfo("Atención", "Primero ejecuta el algoritmo.")
+            return
+        src = self.combo_src.get()
+        if src not in self.wsh.idx:
+            return
+        i = self.wsh.idx[src]
+        alcanza = [self.wsh.nodos[j] for j in range(self.wsh.n)
+                   if self.R_final[i][j] == 1 and self.wsh.nodos[j] != src]
+        if alcanza:
+            self.lbl_alcance.config(
+                text=f"{src} alcanza:\n" + ",  ".join(alcanza), fg=ACCENT2)
+        else:
+            self.lbl_alcance.config(text=f"{src} no alcanza\nningún otro nodo.", fg=ACCENT3)
+        self._dibujar(alcance=[src] + alcanza)
+
+    def _agregar(self):
+        u = self.e_u.get().strip().upper()
+        v = self.e_v.get().strip().upper()
+        if u in ('U', '') or v in ('V', ''):
+            messagebox.showwarning("Error", "Completa los campos U y V.")
+            return
+        if u == v:
+            messagebox.showwarning("Error", "U y V deben ser nodos distintos.")
+            return
+
+        self.aristas_raw.append((u, v))
+        self.nodos_set.add(u)
+        self.nodos_set.add(v)
+
+        for nodo in (u, v):
+            if nodo not in self.posiciones:
+                angle = len(self.posiciones) * (2 * math.pi / max(len(self.posiciones) + 1, 8))
+                cx, cy, r = 300, 200, 150
+                self.posiciones[nodo] = (cx + r * math.cos(angle), cy + r * math.sin(angle))
+
+        self._reconstruir_wsh()
+        self._actualizar_combos()
+        self._reiniciar()
+        # Redibujar matrices iniciales
+        self._dibujar_matriz(self.mat_R0_inner, self.wsh.R0, tipo='R0')
+        messagebox.showinfo("Listo", f"Arista dirigida {u} → {v} agregada.")
+
+
+# ─────────────────────────────────────────
+#  Punto de entrada
+# ─────────────────────────────────────────
+
+if __name__ == '__main__':
+    app = WarshallApp()
+    app.geometry("1060x640")
+    app.mainloop()
